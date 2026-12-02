@@ -1,6 +1,6 @@
 """AstrBot Cloud 插件审核状态监控。
 
-监控对象：cloud.astrbot.app 账号名下所有插件的审核状态。
+监控对象：cloud.astrbot.app 账号名下所有插件的审核状态、下载量与收藏（GitHub Star）。
 核心链路：持久 CookieJar → 每轮 /auth/me 保活 → 拉插件列表 → 快照 diff → QQ 推送。
 """
 
@@ -65,8 +65,10 @@ class AstrBotCloudReviewMonitor(Star):
             alert_cooldown=int(self.config.get("alert_cooldown_minutes", 30) or 30) * 60,
             email=str(self.config.get("email", "") or ""),
             password=str(self.config.get("password", "") or ""),
-            allow_public=bool(self.config.get("allow_public_fallback", True)),
             fetch_details=bool(self.config.get("fetch_version_detail", True)),
+            notify_downloads=bool(self.config.get("notify_downloads", True)),
+            notify_stars=bool(self.config.get("notify_stars", True)),
+            metrics_min_delta=int(self.config.get("metrics_min_delta", 1) or 1),
         )
         self.interval_minutes = max(1, int(self.config.get("check_interval", 10) or 10))
         self._task: asyncio.Task | None = None
@@ -76,10 +78,10 @@ class AstrBotCloudReviewMonitor(Star):
     async def _start_monitor(self):
         if self._task and not self._task.done():
             return
-        if not self.store.has_cookies() and not self.monitor.login:
+        if not self.store.has_cookies():
             logger.warning(
-                "审核监控未启动：既没有 Cookie 也没有配置 login。"
-                "请发送 /审核Cookie <Cookie> 或用配置 login 走公开查询。"
+                "审核监控没有 Cookie：公开视角已禁用，轮询会跳过并提示导入。"
+                "请发送 /审核Cookie <Cookie> 或配置 email/password 自动登录。"
             )
         self._task = asyncio.create_task(self._loop())
 
@@ -132,15 +134,15 @@ class AstrBotCloudReviewMonitor(Star):
             yield event.plain_result(f"❌ 检查失败：{result.error}")
             return
 
-        mode_text = "Cookie 会话" if result.mode == "cookie" else "公开视角"
         if result.change_lines:
             yield event.plain_result(
-                f"✅ 检查完成（{mode_text}，{result.total} 个插件），发现 {len(result.change_lines)} 项变化，已推送。"
+                f"✅ 检查完成（Cookie 会话，{result.total} 个插件），"
+                f"发现 {len(result.change_lines)} 项变化，已推送。"
             )
             yield event.plain_result(result.message)
         else:
             yield event.plain_result(
-                f"✅ 检查完成（{mode_text}，{result.total} 个插件），没有状态变化。"
+                f"✅ 检查完成（Cookie 会话，{result.total} 个插件），没有状态变化。"
                 "\n发送 /审核状态 查看当前快照。"
             )
 
@@ -152,21 +154,26 @@ class AstrBotCloudReviewMonitor(Star):
     @filter.command("审核插件", alias={"review_plugins"})
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def cmd_plugins(self, event: AstrMessageEvent):
-        login = self.monitor.login or (self.monitor.state.get("login") or "")
-        if not login:
-            yield event.plain_result("缺少 login：请配置 login，或导入 Cookie 后发送 /审核检查 自动识别。")
+        if not self.store.has_cookies():
+            yield event.plain_result(
+                "❌ 没有有效 Cookie，无法查询。公开视角数据不可信，已禁用。\n"
+                "请发送 /审核Cookie <Cookie>，或配置 email/password 自动登录。"
+            )
             return
+        login = self.monitor.login or (self.monitor.state.get("login") or "")
         try:
             plugins = await self.client.fetch_plugins(login)
         except CloudApiError as exc:
             yield event.plain_result(f"❌ 获取插件列表失败：{exc}")
             return
         if not plugins:
-            yield event.plain_result(f"账号 {login} 名下没有插件。")
+            yield event.plain_result(f"账号 {login or ''} 名下没有插件。")
             return
-        lines = [f"📦 {login} 名下 {len(plugins)} 个插件"]
+        lines = [f"📦 {login or '账号'} 名下 {len(plugins)} 个插件"]
         for plugin in plugins:
             line = f"• {plugin.title}（{plugin.plugin_id}）已发布 v{plugin.published_version or '无'}"
+            if plugin.downloads is not None or plugin.stars is not None:
+                line += f"｜⬇️ {plugin.downloads or 0} · ⭐ {plugin.stars or 0}"
             if not plugin.is_published:
                 line += "（已隐藏）"
             # 单一文案来源：只有真在流程中才叫「待审」，已通过的提交不再重复

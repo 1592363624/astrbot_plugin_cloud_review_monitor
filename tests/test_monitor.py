@@ -20,6 +20,7 @@ from aiohttp import web  # noqa: E402
 from services.cloud_client import (  # noqa: E402
     ACTIVE_STATUSES,
     AuthResult,
+    CloudApiError,
     CloudReviewClient,
     normalize_plugins,
     review_state_text,
@@ -41,6 +42,8 @@ SAMPLE_PAYLOAD = {
             "latest_submission_status": None,
             "latest_submission_version": None,
             "latest_submission_summary": None,
+            "downloads": 115,
+            "github_stars": 12,
             "versions": [
                 {
                     "version": "1.10.0",
@@ -58,6 +61,8 @@ SAMPLE_PAYLOAD = {
             "latest_submission_status": "reviewing",
             "latest_submission_version": "1.0.3",
             "latest_submission_summary": "",
+            "downloads": 2,
+            "github_stars": 0,
             "versions": [
                 {"version": "1.0.2", "status": "approved"},
                 {"version": "1.0.3", "status": "reviewing"},
@@ -80,7 +85,11 @@ class FakeClient:
     """按调用次数返回不同插件状态，用于验证 diff。"""
 
     def __init__(self, store=None, auth=None, plugins=None, fail=None):
-        self.store = store or CookieStore("")
+        if store is None:
+            # 默认带一个有效 Cookie：插件只允许作者视角，没有会话不会发起查询
+            store = CookieStore("")
+            store.set_cookie("session", "x", domain=".astrbot.app")
+        self.store = store
         self.auth = auth or AuthResult(True, "Shell")
         self.plugins = plugins or []
         self.fail = fail
@@ -114,6 +123,8 @@ def plugin(
     slug="",
     is_published=True,
     stamps=None,
+    downloads=None,
+    stars=None,
 ):
     from services.cloud_client import PluginInfo
 
@@ -137,6 +148,8 @@ def plugin(
         latest_summary=summary,
         slug=slug,
         is_published=is_published,
+        downloads=downloads,
+        stars=stars,
         versions_detail=detail,
     )
 
@@ -205,6 +218,9 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(first.latest_status, "")
         # latest_version 是「最新已发布版本」，没有待审提交时必须为空
         self.assertEqual(first.latest_version, "")
+        # 市场卡片上的两个数字：下载量与 GitHub Star（展示为收藏）
+        self.assertEqual(first.downloads, 115)
+        self.assertEqual(first.stars, 12)
 
         second = plugins[1]
         self.assertEqual(second.latest_status, "reviewing")
@@ -322,7 +338,7 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def _monitor(self, client, **kwargs):
-        params = dict(login="Shell", alert_cooldown=1800, allow_public=True)
+        params = dict(login="Shell", alert_cooldown=1800)
         params.update(kwargs)
         return ReviewMonitor(client, self.notifier, self.state_path, **params)
 
@@ -404,13 +420,20 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         await monitor.poll()
         self.assertEqual(len(self.notifier.messages), 1)
 
-    async def test_public_mode_without_cookie(self):
+    async def test_without_cookie_refuses_public_view(self):
+        """没有 Cookie 时绝不走公开视角，直接暂停并提示导入。"""
         client = FakeClient(store=CookieStore(""), plugins=[plugin("u/p", "P")])
-        monitor = self._monitor(client, login="Shell")
+        monitor = self._monitor(client)
         result = await monitor.poll()
-        self.assertTrue(result.ok)
-        self.assertEqual(result.mode, "public")
-        self.assertEqual(client.me_calls, 0)
+        self.assertFalse(result.ok)
+        self.assertNotEqual(result.mode, "cookie")
+        self.assertEqual(monitor.state.get("plugins"), {})
+        self.assertIn("Cookie", self.notifier.messages[-1])
+        self.assertNotIn("已通过", self.notifier.messages[-1])
+
+        # 无 Cookie 期间不重复刷屏
+        await monitor.poll()
+        self.assertEqual(len(self.notifier.messages), 1)
 
     async def test_state_survives_restart(self):
         client = FakeClient(plugins=[plugin("u/p", "P", "reviewing", "1.1.0")])
@@ -422,6 +445,103 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         client.plugins = [plugin("u/p", "P", "approved", "1.1.0")]
         result = await monitor2.poll()
         self.assertTrue(result.change_lines)
+
+    async def test_download_and_star_change_notifies(self):
+        client = FakeClient(plugins=[plugin("u/p", "P", downloads=115, stars=12)])
+        monitor = self._monitor(client)
+        await monitor.poll()  # 基线
+
+        client.plugins = [plugin("u/p", "P", downloads=118, stars=13)]
+        result = await monitor.poll()
+        self.assertEqual(len(result.change_lines), 1)
+        message = self.notifier.messages[-1]
+        self.assertIn("⬇️ 下载 115 → 118（+3）", message)
+        self.assertIn("⭐ 收藏 12 → 13（+1）", message)
+
+        # 数字没再变，不重复推送
+        await monitor.poll()
+        self.assertEqual(len(self.notifier.messages), 1)
+
+    async def test_metrics_first_seen_is_baseline_not_change(self):
+        """升级前快照没有 downloads/stars，首轮不能把历史存量当变化推出去。"""
+        old_snapshot = {
+            "plugins": {
+                "u/p": {
+                    "plugin_id": "u/p",
+                    "title": "P",
+                    "slug": "",
+                    "is_published": True,
+                    "published_version": "1.0.0",
+                    "latest_status": "",
+                    "latest_version": "",
+                    "latest_summary": "",
+                    "versions_detail": {"1.0.0": {"status": "approved"}},
+                }
+            },
+            "alerted_at": {},
+            "last_poll": 1,
+        }
+        with open(self.state_path, "w", encoding="utf-8") as fh:
+            json.dump(old_snapshot, fh, ensure_ascii=False)
+
+        client = FakeClient(plugins=[plugin("u/p", "P", downloads=115, stars=12)])
+        monitor = self._monitor(client)
+        result = await monitor.poll()
+        self.assertEqual(result.change_lines, [])
+        self.assertEqual(self.notifier.messages, [])
+
+        # 建好基线后，增量正常推送
+        client.plugins = [plugin("u/p", "P", downloads=116, stars=12)]
+        await monitor.poll()
+        self.assertIn("下载 115 → 116（+1）", self.notifier.messages[-1])
+
+    async def test_metrics_min_delta_accumulates(self):
+        client = FakeClient(plugins=[plugin("u/p", "P", downloads=100)])
+        monitor = self._monitor(client, metrics_min_delta=5)
+        await monitor.poll()
+        for value in (101, 102, 103, 104):
+            client.plugins = [plugin("u/p", "P", downloads=value)]
+            result = await monitor.poll()
+            self.assertEqual(result.change_lines, [])
+        self.assertEqual(self.notifier.messages, [])
+
+        client.plugins = [plugin("u/p", "P", downloads=105)]
+        result = await monitor.poll()
+        self.assertTrue(result.change_lines)
+        self.assertIn("下载 100 → 105（+5）", self.notifier.messages[-1])
+
+    async def test_metrics_toggles_are_independent(self):
+        client = FakeClient(plugins=[plugin("u/p", "P", downloads=10, stars=1)])
+        monitor = self._monitor(client, notify_downloads=False)
+        await monitor.poll()
+        client.plugins = [plugin("u/p", "P", downloads=12, stars=3)]
+        await monitor.poll()
+        message = self.notifier.messages[-1]
+        self.assertNotIn("下载", message)
+        self.assertIn("收藏 1 → 3", message)
+
+    async def test_review_and_metrics_share_one_block(self):
+        client = FakeClient(
+            plugins=[plugin("u/p", "P", "reviewing", "1.1.0", downloads=10)]
+        )
+        monitor = self._monitor(client)
+        await monitor.poll()
+        client.plugins = [
+            plugin(
+                "u/p",
+                "P",
+                "approved",
+                "1.1.0",
+                published="1.1.0",
+                downloads=11,
+                versions={"1.1.0": "approved"},
+            )
+        ]
+        await monitor.poll()
+        message = self.notifier.messages[-1]
+        self.assertEqual(message.count("📦 P"), 1)
+        self.assertIn("已通过", message)
+        self.assertIn("下载 10 → 11（+1）", message)
 
     async def test_new_plugin_notifies(self):
         client = FakeClient(plugins=[plugin("u/a", "A")])
@@ -506,13 +626,192 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         self.assertIn("隐藏下载", text)
         self.assertIn("2026-10-28", text)
 
+    async def test_auth_invalid_keeps_last_known_snapshot(self):
+        """Cookie 失效只暂停轮询，快照必须保持最后一次已知状态。"""
+        store = CookieStore("")
+        store.set_cookie("session", "x", domain=".astrbot.app")
+        client = FakeClient(
+            store=store, plugins=[plugin("u/p", "P", "approved", "1.0.0")]
+        )
+        monitor = self._monitor(client)
+        await monitor.poll()
+        self.assertEqual(monitor.state["plugins"]["u/p"]["latest_status"], "approved")
+
+        client.auth = AuthResult(False, None, "会话已失效")
+        result = await monitor.poll()
+        self.assertEqual(result.mode, "auth_invalid")
+        self.assertEqual(monitor.state["plugins"]["u/p"]["latest_status"], "approved")
+
+        # 恢复后状态没变，只应有「会话已恢复」一条，不能刷「未知 → 已通过」
+        client.auth = AuthResult(True, "Shell")
+        result = await monitor.poll()
+        self.assertTrue(result.ok)
+        self.assertEqual(result.change_lines, [])
+        self.assertEqual(len(self.notifier.messages), 2)
+        self.assertIn("会话已恢复", self.notifier.messages[-1])
+
+    async def test_network_error_is_not_cookie_invalid(self):
+        """连不上服务器是网络问题，不能判定 Cookie 失效。"""
+        store = CookieStore("")
+        store.set_cookie("session", "x", domain=".astrbot.app")
+        client = FakeClient(
+            store=store,
+            auth=AuthResult(
+                False, None, "请求 /auth/me 失败: Cannot connect to host", None, True
+            ),
+        )
+        monitor = self._monitor(client)
+        result = await monitor.poll()
+        self.assertEqual(result.mode, "error")
+        self.assertNotIn("Cookie 已失效", self.notifier.messages[-1])
+        self.assertIn("网络", self.notifier.messages[-1])
+        self.assertFalse(monitor.state.get("auth_invalid"))
+
+    async def test_missing_status_carries_last_known(self):
+        """降级响应里没有状态字段时沿用上次值，恢复后不产生假变更。"""
+        client = FakeClient(
+            plugins=[
+                plugin(
+                    "u/p",
+                    "P",
+                    "approved",
+                    "1.0.0",
+                    published="1.0.0",
+                    versions={"1.0.0": "approved"},
+                )
+            ]
+        )
+        monitor = self._monitor(client)
+        await monitor.poll()
+
+        # 模拟公开视角：latest_status 缺失，版本状态也空
+        client.plugins = [
+            plugin(
+                "u/p",
+                "P",
+                "",
+                "",
+                published="1.0.0",
+                versions={"1.0.0": ""},
+            )
+        ]
+        result = await monitor.poll()
+        self.assertEqual(result.change_lines, [])
+        snap = monitor.state["plugins"]["u/p"]
+        self.assertEqual(snap["latest_status"], "approved")
+        self.assertEqual(snap["latest_version"], "1.0.0")
+
+        # 恢复正常后同样不应报变更
+        client.plugins = [
+            plugin(
+                "u/p",
+                "P",
+                "approved",
+                "1.0.0",
+                published="1.0.0",
+                versions={"1.0.0": "approved"},
+            )
+        ]
+        result = await monitor.poll()
+        self.assertEqual(result.change_lines, [])
+        self.assertEqual(len(self.notifier.messages), 0)
+
+    async def test_unknown_old_status_is_not_a_change(self):
+        """旧快照状态为空（历史遗留的「未知」）时，补齐数据不算状态变更。"""
+        client = FakeClient(
+            plugins=[
+                plugin(
+                    "u/p",
+                    "P",
+                    "",
+                    "",
+                    published="1.0.0",
+                    versions={"1.0.0": "approved"},
+                )
+            ]
+        )
+        monitor = self._monitor(client)
+        await monitor.poll()
+        self.assertEqual(monitor.state["plugins"]["u/p"]["latest_status"], "")
+
+        client.plugins = [
+            plugin(
+                "u/p",
+                "P",
+                "approved",
+                "1.0.0",
+                published="1.0.0",
+                versions={"1.0.0": "approved"},
+            )
+        ]
+        result = await monitor.poll()
+        self.assertEqual(result.change_lines, [])
+        self.assertEqual(self.notifier.messages, [])
+
+    async def test_empty_list_keeps_snapshot(self):
+        client = FakeClient(plugins=[plugin("u/p", "P", "approved", "1.0.0")])
+        monitor = self._monitor(client)
+        await monitor.poll()
+
+        client.plugins = []
+        result = await monitor.poll()
+        self.assertFalse(result.ok)
+        self.assertIn("u/p", monitor.state["plugins"])
+        self.assertIn("保留", self.notifier.messages[-1])
+
+        # 连续两轮为空才接受为「插件确实被清空」，避免快照永久冻结
+        await monitor.poll()
+        self.assertEqual(monitor.state["plugins"], {})
+
+    async def test_version_report_without_cookie_uses_snapshot(self):
+        """没有 Cookie 时 /审核版本 不发实时详情请求，避免拿到公开视角的残缺数据。"""
+        client = FakeClient(
+            plugins=[
+                plugin(
+                    "u/p",
+                    "P",
+                    published="1.0.0",
+                    slug="p",
+                    versions={"1.0.0": "approved"},
+                )
+            ]
+        )
+        monitor = self._monitor(client)
+        await monitor.poll()
+
+        client.store.clear()  # 模拟会话丢失
+        calls: list[str] = []
+        original = client.fetch_plugin_detail
+
+        async def counting(slug):
+            calls.append(slug)
+            return await original(slug)
+
+        client.fetch_plugin_detail = counting
+        text = await monitor.version_report("")
+        self.assertIn("v1.0.0", text)
+        self.assertEqual(calls, [])
+
     async def test_snapshot_text(self):
-        client = FakeClient(plugins=[plugin("u/p", "演示插件", "wait_for_confirm", "1.3.0")])
+        client = FakeClient(
+            plugins=[
+                plugin(
+                    "u/p",
+                    "演示插件",
+                    "wait_for_confirm",
+                    "1.3.0",
+                    downloads=7,
+                    stars=2,
+                )
+            ]
+        )
         monitor = self._monitor(client)
         await monitor.poll()
         text = monitor.snapshot_text()
         self.assertIn("演示插件", text)
         self.assertIn("待人工确认", text)
+        self.assertIn("⬇️ 7", text)
+        self.assertIn("⭐ 2", text)
 
 
 def _make_app(record: dict):
@@ -530,9 +829,19 @@ def _make_app(record: dict):
         return resp
 
     async def user_plugins(request):
+        login = request.match_info.get("login")
+        record.setdefault("logins", []).append(login)
+        if login == "me" and record.get("fail_me"):
+            return web.Response(status=500, text="boom")
+        if login == "me" and record.get("fail_me_primary"):
+            return web.json_response({"code": 404, "msg": "not found"}, status=404)
         return web.json_response(SAMPLE_PAYLOAD)
 
     async def legacy_profile(request):
+        login = request.match_info.get("login")
+        record.setdefault("logins", []).append(login)
+        if login == "me" and record.get("fail_me"):
+            return web.Response(status=500, text="boom")
         return web.json_response(SAMPLE_PAYLOAD)
 
     app = web.Application()
@@ -574,15 +883,39 @@ class TestCloudClient(unittest.IsolatedAsyncioTestCase):
         self.assertIn("session=good2", self.store.header_for("127.0.0.1"))
 
     async def test_fetch_plugins(self):
+        self.store.set_cookie("session", "good", domain="127.0.0.1", secure=False)
         plugins = await self.client.fetch_plugins("Shell")
         self.assertEqual(len(plugins), 2)
         self.assertEqual(plugins[1].latest_status, "reviewing")
 
-    async def test_fetch_plugins_404_falls_back(self):
-        # 主路径 404 时回退到旧 profile 路径
-        self.client.base_url = self.base_url
+    async def test_fetch_plugins_without_cookie_is_rejected(self):
+        """没有 Cookie 时直接报错，绝不退回公开视角。"""
+        with self.assertRaises(CloudApiError):
+            await self.client.fetch_plugins("Shell")
+        self.assertEqual(self.record.get("logins", []), [])
+
+    async def test_fetch_plugins_404_falls_back_to_legacy_path(self):
+        # 作者视角主路径 404 时，回退到旧 profile 路径（同样是作者视角）
+        self.store.set_cookie("session", "good", domain="127.0.0.1", secure=False)
+        self.record["fail_me_primary"] = True
         plugins = await self.client.fetch_plugins("Shell")
         self.assertTrue(plugins)
+        self.assertEqual(self.record.get("logins"), ["me", "me"])
+
+    async def test_cookie_uses_author_view_only(self):
+        """有 Cookie 时必须走作者视角，不能退回公开视角（会丢审核状态）。"""
+        self.store.set_cookie("session", "good", domain="127.0.0.1", secure=False)
+        plugins = await self.client.fetch_plugins("Shell")
+        self.assertTrue(plugins)
+        self.assertEqual(self.record.get("logins"), ["me"])
+
+    async def test_author_view_failure_raises_instead_of_degrading(self):
+        """作者视角失败要报错，不能静默用公开数据覆盖快照。"""
+        self.store.set_cookie("session", "good", domain="127.0.0.1", secure=False)
+        self.record["fail_me"] = True
+        with self.assertRaises(CloudApiError):
+            await self.client.fetch_plugins("Shell")
+        self.assertEqual(self.record.get("logins"), ["me", "me"])
 
 
 class TestReviewStateText(unittest.TestCase):
@@ -623,6 +956,15 @@ class TestMergeVersions(unittest.TestCase):
         new = {"1.2.0": {"status": "approved"}}
         merged = ReviewMonitor._merge_versions_detail(old, new)
         self.assertEqual(merged["1.2.0"]["status"], "approved")
+
+    def test_empty_fresh_fields_do_not_blank_known_values(self):
+        """降级响应里版本状态/摘要为空时，不能把已知值抹成未知。"""
+        old = {"1.0.0": {"status": "approved", "summary": "通过", "reviewed_at": "2026-10-01T00:00:00Z"}}
+        new = {"1.0.0": {"status": "", "summary": "", "reviewed_at": ""}}
+        merged = ReviewMonitor._merge_versions_detail(old, new)
+        self.assertEqual(merged["1.0.0"]["status"], "approved")
+        self.assertEqual(merged["1.0.0"]["summary"], "通过")
+        self.assertEqual(merged["1.0.0"]["reviewed_at"], "2026-10-01T00:00:00Z")
 
 
 if __name__ == "__main__":

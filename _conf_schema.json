@@ -3,7 +3,7 @@
     "type": "string",
     "description": "AstrBot Cloud 市场登录名",
     "default": "",
-    "hint": "即 cloud.astrbot.app 个人主页的用户名（如 Shell）。留空时从 /auth/me 自动获取，但这要求已配置有效 Cookie；纯公开查询必须填这一项。"
+    "hint": "即 cloud.astrbot.app 个人主页的用户名（如 Shell）。留空时从 /auth/me 自动获取。必须配置有效 Cookie（或 email/password）才能查询，公开视角已禁用。"
   },
   "cookie": {
     "type": "text",
@@ -47,17 +47,29 @@
     "default": 30,
     "hint": "Cookie 失效、接口失败等异常告警的最小间隔，防止每轮轮询都刷屏。"
   },
-  "allow_public_fallback": {
-    "type": "bool",
-    "description": "无 Cookie 时用公开接口兜底",
-    "default": true,
-    "hint": "公开接口只能看到已发布插件与已通过版本；「已隐藏」插件、待审版本、历史被拒版本都需要 Cookie 的作者视角。关闭后必须有有效 Cookie 才查询。"
-  },
   "fetch_version_detail": {
     "type": "bool",
     "description": "每轮补全插件完整版本历史",
     "default": true,
     "hint": "对每个插件额外请求一次 /market/plugins/{slug}，才能识别历史被拒版本及其原因。插件较多时每轮请求数 = 插件数 + 1；关闭后只看列表接口给出的版本。"
+  },
+  "notify_downloads": {
+    "type": "bool",
+    "description": "推送下载量变化",
+    "default": true,
+    "hint": "市场卡片上的 ⬇️ 数字。与上一次推送时的值比较，变化达到 metrics_min_delta 才推送；升级后的首轮只建基线，不会把历史下载量当成变化。"
+  },
+  "notify_stars": {
+    "type": "bool",
+    "description": "推送收藏（GitHub Star）变化",
+    "default": true,
+    "hint": "市场卡片上的 ⭐ 数字，对应仓库 GitHub Star 数。收藏变化通常比下载少，建议保持开启。"
+  },
+  "metrics_min_delta": {
+    "type": "int",
+    "description": "下载/收藏变化推送阈值",
+    "default": 1,
+    "hint": "变化量累计达到该值才推送一次。设为 1 表示任何变化都推送；想减少刷屏可设为 5 或 10，届时会累计到阈值再推，不会漏掉增量。"
   },
   "email": {
     "type": "string",

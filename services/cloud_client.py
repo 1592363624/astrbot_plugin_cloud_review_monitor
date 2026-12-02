@@ -111,6 +111,8 @@ class AuthResult:
     login: str | None = None
     reason: str = ""
     user_id: str | None = None
+    # 网络 / 服务端临时故障：只说明「这轮没探活成功」，不代表 Cookie 失效
+    transient: bool = False
 
 
 @dataclass
@@ -124,6 +126,9 @@ class PluginInfo:
     latest_summary: str = ""
     slug: str = ""
     is_published: bool = True
+    # 市场卡片上的两个数字：downloads = 下载量，stars = GitHub Star（市场显示为收藏）
+    downloads: int | None = None
+    stars: int | None = None
     # 唯一真相：{version: {status, summary, queue_status, reviewed_at, published_at, created_at, findings}}
     versions_detail: dict[str, dict] = field(default_factory=dict)
 
@@ -156,6 +161,8 @@ class PluginInfo:
             "latest_status": self.latest_status,
             "latest_version": self.latest_version,
             "latest_summary": self.latest_summary,
+            "downloads": self.downloads,
+            "stars": self.stars,
             "versions_detail": {
                 ver: dict(info)
                 for ver, info in sorted(self.versions_detail.items())
@@ -164,6 +171,14 @@ class PluginInfo:
             "versions": dict(sorted(self.version_status.items())),
             "version_summary": dict(sorted(self.version_summary.items())),
         }
+
+
+def _as_int(value: Any) -> int | None:
+    """把接口里的计数字段转成 int；缺失或异常时返回 None（表示「未知」，不是 0）。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _as_items(payload: Any) -> list[dict]:
@@ -241,7 +256,7 @@ def normalize_plugins(payload: Any) -> list[PluginInfo]:
         ).strip().lower()
         latest_version = str(item.get("latest_submission_version") or "").strip()
         if not latest_status:
-            # 公开视角可能不返回 latest_submission_*，退回 versions 里仍在流程中的版本
+            # 响应可能不返回 latest_submission_*，退回 versions 里仍在流程中的版本
             for ver, info in detail.items():
                 if info.get("status") in ACTIVE_STATUSES:
                     latest_status, latest_version = info["status"], ver
@@ -282,6 +297,8 @@ def normalize_plugins(payload: Any) -> list[PluginInfo]:
                     if item.get("is_published") is None
                     else bool(item.get("is_published"))
                 ),
+                downloads=_as_int(item.get("downloads")),
+                stars=_as_int(item.get("github_stars")),
                 versions_detail=detail,
             )
         )
@@ -363,12 +380,19 @@ class CloudReviewClient:
         try:
             status, location, text = await self._request("GET", f"{API_PREFIX}/auth/me")
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            return AuthResult(False, None, f"请求 /auth/me 失败: {exc}")
+            # 连不上服务器 / 超时：网络问题，不能据此判定 Cookie 失效
+            return AuthResult(
+                False, None, f"请求 /auth/me 失败: {exc}", None, transient=True
+            )
 
         if 300 <= status < 400:
             return AuthResult(False, None, f"会话被重定向到 {location or '登录页'}，未登录")
         if status in (401, 403):
             return AuthResult(False, None, f"/auth/me 返回 HTTP {status}")
+        if status >= 500 or status == 429:
+            return AuthResult(
+                False, None, f"/auth/me 返回 HTTP {status}: {text[:120]}", None, True
+            )
         if status != 200:
             return AuthResult(False, None, f"/auth/me 返回 HTTP {status}: {text[:120]}")
 
@@ -405,49 +429,36 @@ class CloudReviewClient:
         return payload
 
     async def fetch_plugins(
-        self, login: str, with_details: bool = False
+        self, login: str = "", with_details: bool = False
     ) -> list[PluginInfo]:
-        """拉取账号名下插件。
+        """拉取账号名下插件，只走作者视角 users/me/plugins。
 
-        带 Cookie 时先走 users/me/plugins（作者视角，含「已隐藏」插件与历史版本），
-        未登录或 me 为空时回退 users/{login}/plugins（公开视角，只有已发布）。
+        公开视角 users/{login}/plugins 缺少 latest_submission_*、隐藏插件与
+        历史版本，数据不可信，**任何情况下都不作为回退**：没有 Cookie 直接报错。
         with_details=True 时再逐插件请求 /market/plugins/{slug} 补全版本历史。
         """
-        login = (login or "").strip()
-        if not login:
-            raise CloudApiError("缺少市场登录名（login），无法查询插件列表")
-
-        viewers: list[str] = []
-        if self.store.has_cookies():
-            viewers.append("me")
-        if login.lower() != "me":
-            viewers.append(login)
+        if not self.store.has_cookies():
+            raise CloudApiError(
+                f"缺少 Cookie（login={login or '未配置'}），已禁用公开视角，"
+                "请先导入 Cookie 或配置邮箱密码登录"
+            )
 
         errors: list[str] = []
         payload: dict | None = None
-        for viewer in viewers:
-            escaped = quote(viewer, safe="")
-            for path in (
-                f"{API_PREFIX}/market/users/{escaped}/plugins",
-                f"{API_PREFIX}/market/profile/{escaped}",
-            ):
-                try:
-                    candidate = await self._get_json(path)
-                except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                    errors.append(f"{path}: {exc}")
-                    continue
-                except CloudApiError as exc:
-                    errors.append(str(exc))
-                    continue
-                found = normalize_plugins(candidate)
-                if not found and viewer == "me":
-                    # 未登录时 me 返回 200 + 空数组，需回退到公开视角
-                    errors.append(f"{path}: 空列表")
-                    continue
-                payload = candidate
-                break
-            if payload is not None:
-                break
+        for path in (
+            f"{API_PREFIX}/market/users/me/plugins",
+            f"{API_PREFIX}/market/profile/me",
+        ):
+            try:
+                candidate = await self._get_json(path)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                errors.append(f"{path}: {exc}")
+                continue
+            except CloudApiError as exc:
+                errors.append(str(exc))
+                continue
+            payload = candidate
+            break
 
         if payload is None:
             raise CloudApiError("；".join(errors) or "获取插件列表失败")
@@ -477,6 +488,11 @@ class CloudReviewClient:
                     detail.published_version = plugin.published_version
                 if not detail.slug:
                     detail.slug = plugin.slug
+                # 详情接口偶发不设计数字段时，沿用列表值，避免快照被清零
+                if detail.downloads is None:
+                    detail.downloads = plugin.downloads
+                if detail.stars is None:
+                    detail.stars = plugin.stars
                 # 列表明确标记未上架时，不能被详情里的默认值抹掉
                 if plugin.is_published is False:
                     detail.is_published = False
