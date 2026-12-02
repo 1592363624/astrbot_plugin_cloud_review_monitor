@@ -18,6 +18,7 @@ AstrBot Cloud 的插件审核进度只能自己登录网页反复刷新查看。
 
 ## 图片展示
 
+<img width="887" height="1934" alt="20261202_105635_318" src="https://github.com/user-attachments/assets/59175a12-1a04-4fc8-bd5f-5c8ff26da866" />
 
 
 ## 功能特性
