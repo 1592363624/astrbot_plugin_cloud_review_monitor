@@ -1,0 +1,49 @@
+# Python 缓存与编译产物
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# IDE / 编辑器
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# 运行时产生的数据与凭据（Cookie、状态、日志等，禁止提交）
+data/
+state.json
+cookies.txt
+*.tmp
+*.log
+logs/
+.env
+.env.*
+
+# 本地工具/临时目录
+.workbuddy/
+.trae/
+tmp/
+temp/
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
