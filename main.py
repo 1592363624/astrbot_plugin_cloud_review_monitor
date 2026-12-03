@@ -60,7 +60,6 @@ class AstrBotCloudReviewMonitor(Star):
             self.client,
             self.notifier,
             state_path=os.path.join(self.data_dir, "state.json"),
-            login=str(self.config.get("login", "") or ""),
             notify_baseline=bool(self.config.get("notify_baseline", False)),
             alert_cooldown=int(self.config.get("alert_cooldown_minutes", 30) or 30) * 60,
             email=str(self.config.get("email", "") or ""),
@@ -160,7 +159,7 @@ class AstrBotCloudReviewMonitor(Star):
                 "请发送 /审核Cookie <Cookie>，或配置 email/password 自动登录。"
             )
             return
-        login = self.monitor.login or (self.monitor.state.get("login") or "")
+        login = str(self.monitor.state.get("login") or "")
         try:
             plugins = await self.client.fetch_plugins(login)
         except CloudApiError as exc:
@@ -223,8 +222,6 @@ class AstrBotCloudReviewMonitor(Star):
             yield event.plain_result(
                 f"✅ 已保存 {count} 个 Cookie，会话有效（login={auth.login or '未知'}）。"
             )
-            if auth.login and not self.monitor.login:
-                self.monitor.login = auth.login
         else:
             yield event.plain_result(
                 f"⚠️ 已保存 {count} 个 Cookie，但会话校验失败：{auth.reason}\n"

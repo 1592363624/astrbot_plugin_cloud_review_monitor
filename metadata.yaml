@@ -1,6 +1,6 @@
 name: astrbot_plugin_cloud_review_monitor
 display_name: AstrBot审核监控
 author: Shell
-version: 1.2.0
+version: 1.2.1
 desc: 监控 AstrBot Cloud 插件市场名下插件的审核状态、完整版本历史与下载/收藏（GitHub Star）变化（含已隐藏插件、历史被拒版本及原因）；持久 CookieJar + 每轮 /auth/me 保活，状态与计数变化、Cookie 失效推送到 QQ
 repo: https://github.com/1592363624/astrbot_plugin_cloud_review_monitor

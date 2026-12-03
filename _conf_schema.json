@@ -1,10 +1,4 @@
 {
-  "login": {
-    "type": "string",
-    "description": "AstrBot Cloud 市场登录名",
-    "default": "",
-    "hint": "即 cloud.astrbot.app 个人主页的用户名（如 Shell）。留空时从 /auth/me 自动获取。必须配置有效 Cookie（或 email/password）才能查询，公开视角已禁用。"
-  },
   "cookie": {
     "type": "text",
     "description": "AstrBot Cloud 会话 Cookie（可选）",

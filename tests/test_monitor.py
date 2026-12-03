@@ -338,7 +338,7 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def _monitor(self, client, **kwargs):
-        params = dict(login="Shell", alert_cooldown=1800)
+        params = dict(alert_cooldown=1800)
         params.update(kwargs)
         return ReviewMonitor(client, self.notifier, self.state_path, **params)
 

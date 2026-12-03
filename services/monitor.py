@@ -65,7 +65,6 @@ class ReviewMonitor:
         notifier,
         state_path: str,
         *,
-        login: str = "",
         notify_baseline: bool = False,
         alert_cooldown: int = 1800,
         email: str = "",
@@ -78,7 +77,6 @@ class ReviewMonitor:
         self.client = client
         self.notifier = notifier
         self.state_path = state_path
-        self.login = (login or "").strip()
         self.notify_baseline = bool(notify_baseline)
         self.alert_cooldown = max(60, int(alert_cooldown or 1800))
         self.email = (email or "").strip()
@@ -455,7 +453,8 @@ class ReviewMonitor:
                 ok=False, mode="error", error="缺少 Cookie，已禁用公开视角"
             )
 
-        login = self.login or (auth.login or "")
+        # 账号名唯一来源：/auth/me（或邮箱重登结果），不再读配置。
+        login = auth.login or ""
 
         try:
             plugins = await self.client.fetch_plugins(login, with_details=self.fetch_details)

@@ -60,7 +60,7 @@ git clone https://github.com/1592363624/astrbot_plugin_cloud_review_monitor.git
 ## 快速开始
 
 1. 按 [获取 Cookie](#获取-cookie照做即可) 的步骤，从浏览器复制一段 `a=b; c=d` 形式的 Cookie。
-2. 在插件配置里填 `login`（Cloud 用户名），并配置 `group_targets` 或 `private_targets`。
+2. 在插件配置里填 `group_targets` 或 `private_targets`（推送目标）。账号名由 `/auth/me` 自动识别，无需手填。
 3. 私聊机器人（管理员）发送：
 
    ```
@@ -150,7 +150,6 @@ Firefox 的「存储 → Cookie」也能看到条目，但要一条条抄、容�
 
 | 配置 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `login` | string | 空 | Cloud 用户名。留空可从 `/auth/me` 自动获取，但要求已有有效 Cookie |
 | `cookie` | text | 空 | 会话 Cookie，可在 WebUI 直接粘贴，见 [获取 Cookie](#获取-cookie照做即可)。**仅在本地 `cookies.txt` 为空时导入一次**，之后由插件保活 |
 | `check_interval` | int | `10` | 检查间隔（分钟），不建议低于 3 |
 | `group_targets` | list | `[]` | 群推送目标，推荐 UMO：`aiocqhttp:GroupMessage:群号` |
@@ -221,7 +220,7 @@ A：没有。会话 Cookie 通常是 HttpOnly 的，网页脚本读不到；能�
 A：公开视角已彻底禁用（它缺少待审状态、隐藏插件与历史版本，数据不可信），必须有会话才能查询：发送 `/审核Cookie <Cookie>`，或配置 `email` / `password` 自动登录。
 
 **Q：`/审核插件` 提示没有有效 Cookie？**
-A：同上，先导入 Cookie。`login` 只用于展示与自动识别，不再支持纯公开查询。
+A：同上，先导入 Cookie。账号名由 `/auth/me` 自动识别，不再支持纯公开查询。
 
 **Q：为什么看不到「已隐藏」插件或待审版本？**
 A：这些数据只在作者视角下可见。需要导入本人有效 Cookie，才能看到隐藏插件与历史版本。
