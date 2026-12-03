@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Iterable
 
-from astrbot.api import logger as astrbot_logger
+from astrbot.api import logger
 from astrbot.api.platform import MessageType
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.star import StarTools
-
-logger = logging.getLogger(__name__)
 
 QQ_PLATFORM_TYPES = ("aiocqhttp", "qq_official", "qq_official_webhook")
 DEFAULT_MAX_LEN = 1500
@@ -72,7 +69,7 @@ class QQNotifier:
                 if meta.name in QQ_PLATFORM_TYPES:
                     return meta.id
         except Exception as exc:  # pragma: no cover - 仅运行时
-            astrbot_logger.warning(f"检测 QQ 平台失败: {exc}")
+            logger.warning(f"检测 QQ 平台失败: {exc}")
         return ""
 
     def _build_session(self, target: str, is_group: bool) -> MessageSesion | None:
@@ -133,10 +130,10 @@ class QQNotifier:
                 sent = await StarTools.send_message(session, MessageChain().message(chunk))
                 if not sent:
                     ok = False
-                    astrbot_logger.error(f"推送失败（{target}）：平台 {session.platform_name} 不可用")
+                    logger.error(f"推送失败（{target}）：平台 {session.platform_name} 不可用")
             except Exception as exc:
                 ok = False
-                astrbot_logger.error(f"推送异常（{target}）：{exc}")
+                logger.error(f"推送异常（{target}）：{exc}")
         return ok
 
 

@@ -4,15 +4,15 @@
 
 <h1 align="center">AstrBot审核监控</h1>
 
-<p align="center">监控 AstrBot Cloud 插件市场名下插件的审核状态、下载量与收藏变化，变化即刻推送到 QQ。</p>
+<p align="center">监控 AstrBot Cloud 插件市场名下插件的审核状态、下载量、点赞与星标变化，变化即刻推送到 QQ。</p>
 
 ---
 
 ## 简介
 
-AstrBot Cloud 的插件审核进度只能自己登录网页反复刷新查看。本插件把这件事自动化：后台按固定间隔拉取账号下所有插件的审核状态、完整版本历史，以及市场卡片上的下载量与收藏（GitHub Star）数，与本地快照 diff，一旦出现新提交、通过、被拒、下载/收藏增长、Cookie 失效等变化，直接把消息推送到 QQ 群或私聊。
+AstrBot Cloud 的插件审核进度只能自己登录网页反复刷新查看。本插件把这件事自动化：后台按固定间隔拉取账号下所有插件的审核状态、完整版本历史，以及市场卡片上的下载量、点赞与星标（GitHub Star）数，与本地快照 diff，一旦出现新提交、通过、被拒、下载/点赞/星标增长、Cookie 失效等变化，直接把消息推送到 QQ 群或私聊。
 
-- 版本：`1.2.0`
+- 版本：`1.2.2`
 - 作者：Shell
 - 仓库：<https://github.com/1592363624/astrbot_plugin_cloud_review_monitor>
 
@@ -26,7 +26,7 @@ AstrBot Cloud 的插件审核进度只能自己登录网页反复刷新查看。
 | 能力 | 说明 |
 | --- | --- |
 | 状态轮询 | 默认每 10 分钟一次，状态变化才推送，不刷屏 |
-| 数据变化 | 下载量（⬇️）与收藏（⭐ GitHub Star）变化按增量推送，可分别开关、可设阈值 |
+| 数据变化 | 下载量（⬇️）、点赞（❤️）与星标（⭐ GitHub Star）变化按增量推送，可分别开关、可设阈值 |
 | 会话保活 | 持久 CookieJar + 每轮 `/auth/me` 保活，Cookie 自动刷新并落盘 |
 | 作者视角 | 带 Cookie 时可见「已隐藏」插件、待审版本、历史被拒版本 |
 | 版本历史 | 逐个插件补全全部版本记录与拒绝原因（可关闭以省请求） |
@@ -46,7 +46,7 @@ AstrBot Cloud 的插件审核进度只能自己登录网页反复刷新查看。
 1. 每轮先请求 `GET /api/v1/auth/me`，刷新会话并把最新 Cookie 写回 `cookies.txt`。
 2. 再请求 `GET /api/v1/market/users/me/plugins`（作者视角，含隐藏插件与待审版本）拿到名下插件与版本状态；没有会话时直接跳过，绝不走公开接口。
 3. 开启 `fetch_version_detail` 时，对每个插件额外请求 `GET /api/v1/market/plugins/{slug}` 补全历史版本。
-4. 与 `state.json` 中的上一轮快照比较，产出审核、发布、下载量与收藏数的变化行并推送；无变化则静默。
+4. 与 `state.json` 中的上一轮快照比较，产出审核、发布、下载量、点赞与星标的变化行并推送；无变化则静默。
 
 ## 安装
 
@@ -159,8 +159,9 @@ Firefox 的「存储 → Cookie」也能看到条目，但要一条条抄、容�
 | `alert_cooldown_minutes` | int | `30` | Cookie 失效、接口失败等异常告警的最小间隔 |
 | `fetch_version_detail` | bool | `true` | 每轮补全完整版本历史；插件多时每轮请求数 = 插件数 + 1 |
 | `notify_downloads` | bool | `true` | 推送下载量变化；升级后首轮只建基线，不把历史下载量当变化 |
-| `notify_stars` | bool | `true` | 推送收藏（GitHub Star）变化 |
-| `metrics_min_delta` | int | `1` | 计数变化累计到该值才推送一次；设为 `1` 即任何变化都推，设大一些可减少刷屏且不漏增量 |
+| `notify_likes` | bool | `true` | 推送点赞（❤️）变化 |
+| `notify_stars` | bool | `true` | 推送星标（⭐ GitHub Star）变化 |
+| `metrics_min_delta` | int | `1` | 下载/点赞/星标变化累计到该值才推送一次；设为 `1` 即任何变化都推，设大一些可减少刷屏且不漏增量 |
 | `email` | string | 空 | 仅邮箱密码账号，用于 Cookie 失效后自动重登 |
 | `password` | string | 空 | 同上，仅存本地配置文件，**不要提交到公开仓库** |
 | `request_timeout` | int | `20` | 单次请求超时（秒） |
@@ -175,7 +176,7 @@ Firefox 的「存储 → Cookie」也能看到条目，但要一条条抄、容�
 | --- | --- | --- |
 | `/审核检查` | `review_check`、`审核检查一下` | 立即拉取一次，发现变化则推送并回显 |
 | `/审核状态` | `review_status` | 查看当前快照（不请求网络） |
-| `/审核插件` | `review_plugins` | 列出名下全部插件、最近提交状态与下载/收藏数 |
+| `/审核插件` | `review_plugins` | 列出名下全部插件、最近提交状态与下载/点赞/星标数 |
 | `/审核版本 [关键词]` | `review_versions` | 查看插件全部版本记录与拒绝原因，可按名称过滤 |
 | `/审核Cookie <Cookie>` | `review_cookie` | 导入并校验 Cookie，不回显内容 |
 | `/审核清理Cookie` | `review_cookie_clear` | 清除本地 Cookie 与失效标记 |
@@ -232,7 +233,7 @@ A：确认导入的是完整请求头 Cookie（含 `session` 之类关键项）�
 A：把 `fetch_version_detail` 关掉，只保留列表接口；或把 `check_interval` 调到 30 分钟。
 
 **Q：下载量每次 +1 都推送，太吵？**
-A：把 `metrics_min_delta` 调到 `5` 或 `10`，变化会累计到阈值再推一次，不会漏掉增量；也可以只关 `notify_downloads`，保留收藏变化提醒。
+A：把 `metrics_min_delta` 调到 `5` 或 `10`，变化会累计到阈值再推一次，不会漏掉增量；也可以只关 `notify_downloads`，保留点赞/星标提醒。
 
 ## 目录结构
 

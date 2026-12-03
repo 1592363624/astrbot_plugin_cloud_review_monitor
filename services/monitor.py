@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+
+from astrbot.api import logger
 
 from .cloud_client import (
     ACTIVE_STATUSES,
@@ -21,8 +22,6 @@ from .cloud_client import (
     review_state_text,
     status_label,
 )
-
-logger = logging.getLogger(__name__)
 
 _emoji = emoji_for  # 单一实现：状态图标只在 cloud_client 定义
 
@@ -71,6 +70,7 @@ class ReviewMonitor:
         password: str = "",
         fetch_details: bool = True,
         notify_downloads: bool = True,
+        notify_likes: bool = True,
         notify_stars: bool = True,
         metrics_min_delta: int = 1,
     ):
@@ -83,6 +83,7 @@ class ReviewMonitor:
         self.password = password or ""
         self.fetch_details = bool(fetch_details)
         self.notify_downloads = bool(notify_downloads)
+        self.notify_likes = bool(notify_likes)
         self.notify_stars = bool(notify_stars)
         self.metrics_min_delta = max(1, int(metrics_min_delta or 1))
         self.state: dict[str, Any] = self._load_state()
@@ -189,7 +190,7 @@ class ReviewMonitor:
                 new["latest_version"] = old_ver
                 new["latest_summary"] = str(old.get("latest_summary") or "")
 
-        for key in ("downloads", "stars"):
+        for key in ("downloads", "likes", "stars"):
             if new.get(key) is None and old.get(key) is not None:
                 new[key] = old[key]
         return new
@@ -223,7 +224,7 @@ class ReviewMonitor:
         return False
 
     def _diff_metrics(self, old: dict, new: dict) -> dict[str, dict]:
-        """下载量 / 收藏（GitHub Star）的变化。
+        """下载量 / 点赞 / 星标（GitHub Star）的变化。
 
         与「上一次已推送的值」比较：metrics_min_delta 用于抑制 +1 噪声，
         累计到阈值才推一次；若每轮只和上一轮比，+1 增长永远达不到阈值。
@@ -235,6 +236,7 @@ class ReviewMonitor:
         changed: dict[str, dict] = {}
         for key, enabled in (
             ("downloads", self.notify_downloads),
+            ("likes", self.notify_likes),
             ("stars", self.notify_stars),
         ):
             current = new.get(key)
@@ -333,10 +335,14 @@ class ReviewMonitor:
 
     @staticmethod
     def _format_metrics_lines(item: dict) -> list[str]:
-        labels = {"downloads": ("⬇️", "下载"), "stars": ("⭐", "收藏")}
+        labels = {
+            "downloads": ("⬇️", "下载"),
+            "likes": ("❤️", "点赞"),
+            "stars": ("⭐", "星标"),
+        }
         lines: list[str] = []
         metrics = item.get("metrics") or {}
-        for key in ("downloads", "stars"):
+        for key in ("downloads", "likes", "stars"):
             info = metrics.get(key)
             if not info:
                 continue
@@ -402,7 +408,7 @@ class ReviewMonitor:
         plugin = item["plugin"]
         title = plugin.get("title") or plugin.get("plugin_id") or "未知插件"
         if item["type"] == "metrics":
-            labels = {"downloads": "下载", "stars": "收藏"}
+            labels = {"downloads": "下载", "likes": "点赞", "stars": "星标"}
             parts = [
                 f"{labels.get(key, key)} {int(info.get('delta') or 0):+d}"
                 for key, info in (item.get("metrics") or {}).items()
@@ -589,10 +595,13 @@ class ReviewMonitor:
         else:
             lines.append("当前没有处于审核中的版本。")
         total_downloads = sum(int(s.get("downloads") or 0) for s in current.values())
+        total_likes = sum(int(s.get("likes") or 0) for s in current.values())
         total_stars = sum(int(s.get("stars") or 0) for s in current.values())
-        if total_downloads or total_stars:
+        if total_downloads or total_likes or total_stars:
             lines.append("")
-            lines.append(f"⬇️ 总下载 {total_downloads} · ⭐ 总收藏 {total_stars}")
+            lines.append(
+                f"⬇️ 总下载 {total_downloads} · ❤️ 总点赞 {total_likes} · ⭐ 总星标 {total_stars}"
+            )
         return "\n".join(lines)
 
     # ---------------- 查询用 ----------------
@@ -614,9 +623,12 @@ class ReviewMonitor:
             if snap.get("is_published") is False:
                 detail += " | 已隐藏"
             downloads = snap.get("downloads")
+            likes = snap.get("likes")
             stars = snap.get("stars")
-            if downloads is not None or stars is not None:
-                detail += f"｜⬇️ {downloads or 0} · ⭐ {stars or 0}"
+            if downloads is not None or likes is not None or stars is not None:
+                detail += (
+                    f"｜⬇️ {downloads or 0} · ❤️ {likes or 0} · ⭐ {stars or 0}"
+                )
             lines.append(f"• {snap.get('title')}：{detail}")
 
             rejected = [

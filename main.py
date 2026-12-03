@@ -1,6 +1,6 @@
 """AstrBot Cloud 插件审核状态监控。
 
-监控对象：cloud.astrbot.app 账号名下所有插件的审核状态、下载量与收藏（GitHub Star）。
+监控对象：cloud.astrbot.app 账号名下所有插件的审核状态、下载量、点赞与星标（GitHub Star）。
 核心链路：持久 CookieJar → 每轮 /auth/me 保活 → 拉插件列表 → 快照 diff → QQ 推送。
 """
 
@@ -66,6 +66,7 @@ class AstrBotCloudReviewMonitor(Star):
             password=str(self.config.get("password", "") or ""),
             fetch_details=bool(self.config.get("fetch_version_detail", True)),
             notify_downloads=bool(self.config.get("notify_downloads", True)),
+            notify_likes=bool(self.config.get("notify_likes", True)),
             notify_stars=bool(self.config.get("notify_stars", True)),
             metrics_min_delta=int(self.config.get("metrics_min_delta", 1) or 1),
         )
@@ -171,8 +172,15 @@ class AstrBotCloudReviewMonitor(Star):
         lines = [f"📦 {login or '账号'} 名下 {len(plugins)} 个插件"]
         for plugin in plugins:
             line = f"• {plugin.title}（{plugin.plugin_id}）已发布 v{plugin.published_version or '无'}"
-            if plugin.downloads is not None or plugin.stars is not None:
-                line += f"｜⬇️ {plugin.downloads or 0} · ⭐ {plugin.stars or 0}"
+            if (
+                plugin.downloads is not None
+                or plugin.likes is not None
+                or plugin.stars is not None
+            ):
+                line += (
+                    f"｜⬇️ {plugin.downloads or 0} · ❤️ {plugin.likes or 0}"
+                    f" · ⭐ {plugin.stars or 0}"
+                )
             if not plugin.is_published:
                 line += "（已隐藏）"
             # 单一文案来源：只有真在流程中才叫「待审」，已通过的提交不再重复

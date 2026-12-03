@@ -43,6 +43,7 @@ SAMPLE_PAYLOAD = {
             "latest_submission_version": None,
             "latest_submission_summary": None,
             "downloads": 115,
+            "likes": 1,
             "github_stars": 12,
             "versions": [
                 {
@@ -62,6 +63,7 @@ SAMPLE_PAYLOAD = {
             "latest_submission_version": "1.0.3",
             "latest_submission_summary": "",
             "downloads": 2,
+            "likes": 0,
             "github_stars": 0,
             "versions": [
                 {"version": "1.0.2", "status": "approved"},
@@ -124,6 +126,7 @@ def plugin(
     is_published=True,
     stamps=None,
     downloads=None,
+    likes=None,
     stars=None,
 ):
     from services.cloud_client import PluginInfo
@@ -149,6 +152,7 @@ def plugin(
         slug=slug,
         is_published=is_published,
         downloads=downloads,
+        likes=likes,
         stars=stars,
         versions_detail=detail,
     )
@@ -218,8 +222,9 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(first.latest_status, "")
         # latest_version 是「最新已发布版本」，没有待审提交时必须为空
         self.assertEqual(first.latest_version, "")
-        # 市场卡片上的两个数字：下载量与 GitHub Star（展示为收藏）
+        # 市场卡片上的三个数字：下载量、点赞、GitHub 星标
         self.assertEqual(first.downloads, 115)
+        self.assertEqual(first.likes, 1)
         self.assertEqual(first.stars, 12)
 
         second = plugins[1]
@@ -446,24 +451,27 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         result = await monitor2.poll()
         self.assertTrue(result.change_lines)
 
-    async def test_download_and_star_change_notifies(self):
-        client = FakeClient(plugins=[plugin("u/p", "P", downloads=115, stars=12)])
+    async def test_all_three_metrics_change_notifies(self):
+        client = FakeClient(
+            plugins=[plugin("u/p", "P", downloads=115, likes=1, stars=12)]
+        )
         monitor = self._monitor(client)
         await monitor.poll()  # 基线
 
-        client.plugins = [plugin("u/p", "P", downloads=118, stars=13)]
+        client.plugins = [plugin("u/p", "P", downloads=118, likes=2, stars=13)]
         result = await monitor.poll()
         self.assertEqual(len(result.change_lines), 1)
         message = self.notifier.messages[-1]
         self.assertIn("⬇️ 下载 115 → 118（+3）", message)
-        self.assertIn("⭐ 收藏 12 → 13（+1）", message)
+        self.assertIn("❤️ 点赞 1 → 2（+1）", message)
+        self.assertIn("⭐ 星标 12 → 13（+1）", message)
 
         # 数字没再变，不重复推送
         await monitor.poll()
         self.assertEqual(len(self.notifier.messages), 1)
 
     async def test_metrics_first_seen_is_baseline_not_change(self):
-        """升级前快照没有 downloads/stars，首轮不能把历史存量当变化推出去。"""
+        """升级前快照没有 downloads/likes/stars，首轮不能把历史存量当变化推出去。"""
         old_snapshot = {
             "plugins": {
                 "u/p": {
@@ -484,14 +492,16 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         with open(self.state_path, "w", encoding="utf-8") as fh:
             json.dump(old_snapshot, fh, ensure_ascii=False)
 
-        client = FakeClient(plugins=[plugin("u/p", "P", downloads=115, stars=12)])
+        client = FakeClient(
+            plugins=[plugin("u/p", "P", downloads=115, likes=1, stars=12)]
+        )
         monitor = self._monitor(client)
         result = await monitor.poll()
         self.assertEqual(result.change_lines, [])
         self.assertEqual(self.notifier.messages, [])
 
         # 建好基线后，增量正常推送
-        client.plugins = [plugin("u/p", "P", downloads=116, stars=12)]
+        client.plugins = [plugin("u/p", "P", downloads=116, likes=1, stars=12)]
         await monitor.poll()
         self.assertIn("下载 115 → 116（+1）", self.notifier.messages[-1])
 
@@ -511,14 +521,27 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         self.assertIn("下载 100 → 105（+5）", self.notifier.messages[-1])
 
     async def test_metrics_toggles_are_independent(self):
-        client = FakeClient(plugins=[plugin("u/p", "P", downloads=10, stars=1)])
+        client = FakeClient(
+            plugins=[plugin("u/p", "P", downloads=10, likes=0, stars=1)]
+        )
         monitor = self._monitor(client, notify_downloads=False)
         await monitor.poll()
-        client.plugins = [plugin("u/p", "P", downloads=12, stars=3)]
+        client.plugins = [plugin("u/p", "P", downloads=12, likes=1, stars=3)]
         await monitor.poll()
         message = self.notifier.messages[-1]
         self.assertNotIn("下载", message)
-        self.assertIn("收藏 1 → 3", message)
+        self.assertIn("点赞 0 → 1", message)
+        self.assertIn("星标 1 → 3", message)
+
+    async def test_like_toggle_off(self):
+        client = FakeClient(plugins=[plugin("u/p", "P", likes=1, stars=1)])
+        monitor = self._monitor(client, notify_likes=False)
+        await monitor.poll()
+        client.plugins = [plugin("u/p", "P", likes=5, stars=3)]
+        await monitor.poll()
+        message = self.notifier.messages[-1]
+        self.assertNotIn("点赞", message)
+        self.assertIn("星标 1 → 3", message)
 
     async def test_review_and_metrics_share_one_block(self):
         client = FakeClient(
@@ -801,6 +824,7 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
                     "wait_for_confirm",
                     "1.3.0",
                     downloads=7,
+                    likes=3,
                     stars=2,
                 )
             ]
@@ -811,6 +835,7 @@ class TestMonitor(unittest.IsolatedAsyncioTestCase):
         self.assertIn("演示插件", text)
         self.assertIn("待人工确认", text)
         self.assertIn("⬇️ 7", text)
+        self.assertIn("❤️ 3", text)
         self.assertIn("⭐ 2", text)
 
 

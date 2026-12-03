@@ -53,15 +53,21 @@
     "default": true,
     "hint": "市场卡片上的 ⬇️ 数字。与上一次推送时的值比较，变化达到 metrics_min_delta 才推送；升级后的首轮只建基线，不会把历史下载量当成变化。"
   },
+  "notify_likes": {
+    "type": "bool",
+    "description": "推送点赞数变化",
+    "default": true,
+    "hint": "市场卡片上的 ❤️ 数字，对应接口的 likes。与下载量一样按增量推送，受 metrics_min_delta 阈值控制。"
+  },
   "notify_stars": {
     "type": "bool",
-    "description": "推送收藏（GitHub Star）变化",
+    "description": "推送星标（GitHub Star）变化",
     "default": true,
-    "hint": "市场卡片上的 ⭐ 数字，对应仓库 GitHub Star 数。收藏变化通常比下载少，建议保持开启。"
+    "hint": "市场卡片上的 ⭐ 数字，对应仓库 GitHub Star 数。星标变化通常比下载少，建议保持开启。"
   },
   "metrics_min_delta": {
     "type": "int",
-    "description": "下载/收藏变化推送阈值",
+    "description": "下载/点赞/星标变化推送阈值",
     "default": 1,
     "hint": "变化量累计达到该值才推送一次。设为 1 表示任何变化都推送；想减少刷屏可设为 5 或 10，届时会累计到阈值再推，不会漏掉增量。"
   },

@@ -7,22 +7,20 @@
   latest_submission_status / latest_submission_summary / published_version
 - GET /api/v1/market/profile/{login}       -> 旧路径，当前 404，仅保留兜底
 
-不导入 astrbot，便于离线单测。
+日志统一使用 astrbot.api 提供的 logger；离线单测请在 AstrBot 环境中运行。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
 import aiohttp
-
-logger = logging.getLogger(__name__)
+from astrbot.api import logger
 
 DEFAULT_BASE_URL = "https://cloud.astrbot.app"
 API_PREFIX = "/api/v1"
@@ -126,8 +124,9 @@ class PluginInfo:
     latest_summary: str = ""
     slug: str = ""
     is_published: bool = True
-    # 市场卡片上的两个数字：downloads = 下载量，stars = GitHub Star（市场显示为收藏）
+    # 市场卡片上的三个数字：downloads = 下载量，likes = 点赞，stars = GitHub 星标
     downloads: int | None = None
+    likes: int | None = None
     stars: int | None = None
     # 唯一真相：{version: {status, summary, queue_status, reviewed_at, published_at, created_at, findings}}
     versions_detail: dict[str, dict] = field(default_factory=dict)
@@ -162,6 +161,7 @@ class PluginInfo:
             "latest_version": self.latest_version,
             "latest_summary": self.latest_summary,
             "downloads": self.downloads,
+            "likes": self.likes,
             "stars": self.stars,
             "versions_detail": {
                 ver: dict(info)
@@ -298,6 +298,7 @@ def normalize_plugins(payload: Any) -> list[PluginInfo]:
                     else bool(item.get("is_published"))
                 ),
                 downloads=_as_int(item.get("downloads")),
+                likes=_as_int(item.get("likes")),
                 stars=_as_int(item.get("github_stars")),
                 versions_detail=detail,
             )
@@ -491,6 +492,8 @@ class CloudReviewClient:
                 # 详情接口偶发不设计数字段时，沿用列表值，避免快照被清零
                 if detail.downloads is None:
                     detail.downloads = plugin.downloads
+                if detail.likes is None:
+                    detail.likes = plugin.likes
                 if detail.stars is None:
                     detail.stars = plugin.stars
                 # 列表明确标记未上架时，不能被详情里的默认值抹掉
